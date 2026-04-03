@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "steps": {
+    "build": {
+      "inputs": [{ "step": "install" }],
+      "commands": [
+        "dotnet restore ZonaGest.sln",
+        "dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o out"
+      ]
+    }
+  }
+}
