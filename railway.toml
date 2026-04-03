@@ -1,5 +1,5 @@
-# buildCommand: Railway repassa ao Railpack e substitui o "dotnet publish --no-restore".
-# Raiz do repositório / Root Directory no Railway = pasta com ZonaGest.sln e este arquivo.
+# Raiz do deploy = pasta com Dockerfile, ZonaGest.sln e os projetos.
+# DOCKERFILE evita Railpack (publish --no-restore / railpack.json inválido).
 [build]
-builder = "RAILPACK"
-buildCommand = "dotnet restore ZonaGest.sln && dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o out"
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"

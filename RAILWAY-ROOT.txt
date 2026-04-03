@@ -1,28 +1,19 @@
 Railway — pasta raiz do código (obrigatório)
 
-O build com Railpack falha porque só existe um .csproj no contexto. O Dockerfile
-fica nesta pasta (ZonaGest-Api), junto com ZonaGest.sln e os outros projetos.
+railway.json / railway.toml usam builder DOCKERFILE (não Railpack). O Dockerfile
+está nesta pasta (ZonaGest-Api), junto com ZonaGest.sln e os outros projetos.
 
-No Railway: Service → Settings → procurar "Root Directory" / "Source Root" /
-"Watch paths" e definir a raiz do repositório como a pasta que contém:
+No Railway: Service → Settings → "Root Directory" = pasta do repositório que contém:
   - Dockerfile
   - railway.json
   - ZonaGest.sln
   - ZonaGest.Api/, ZonaGest.Domain/, etc.
 
-Se a raiz estiver apontando só para ZonaGest.Api/, o Railway não vê o Dockerfile
-e usa Railpack (dotnet publish --no-restore) → erro.
+Se Root Directory apontar só para ZonaGest.Api/, o build falha (falta solução e Dockerfile).
 
-Opcional nas Variables do serviço:
-  RAILWAY_DOCKERFILE_PATH=Dockerfile
+O repositório GitHub precisa ser a pasta ZonaGest-Api inteira (vários .csproj), não só o projeto web.
 
-O buildCommand em railway.toml / railway.json é o que a Railway documenta para
-substituir o comando do Railpack. Faça push desses arquivos na raiz do deploy.
+Variável opcional: RAILWAY_DOCKERFILE_PATH=Dockerfile
 
-Se AINDA aparecer "publish --no-restore" no plano:
-  Settings do serviço → Build → "Custom Build Command" (ou equivalente) e cole:
-  dotnet restore ZonaGest.sln && dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o out
-
-Ou variável: RAILPACK_BUILD_CMD=comando acima (uma linha).
-
-Depois: novo deploy. Nos logs deve aparecer: "Using detected Dockerfile!"
+Depois do push, nos logs de build deve aparecer uso do Dockerfile. Se ainda der
+erro genérico, abra o deployment e copie o log completo (não só o toast).
