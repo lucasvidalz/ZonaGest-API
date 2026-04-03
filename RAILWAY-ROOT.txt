@@ -16,9 +16,13 @@ e usa Railpack (dotnet publish --no-restore) → erro.
 Opcional nas Variables do serviço:
   RAILWAY_DOCKERFILE_PATH=Dockerfile
 
-Se continuar em Railpack e falhar o publish:
-  - O repo precisa ter railpack.json na MESMA raiz do build (com ZonaGest.sln).
-  - Ou crie variável RAILPACK_BUILD_CMD:
-    dotnet restore ZonaGest.sln && dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o out
+O buildCommand em railway.toml / railway.json é o que a Railway documenta para
+substituir o comando do Railpack. Faça push desses arquivos na raiz do deploy.
+
+Se AINDA aparecer "publish --no-restore" no plano:
+  Settings do serviço → Build → "Custom Build Command" (ou equivalente) e cole:
+  dotnet restore ZonaGest.sln && dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o out
+
+Ou variável: RAILPACK_BUILD_CMD=comando acima (uma linha).
 
 Depois: novo deploy. Nos logs deve aparecer: "Using detected Dockerfile!"

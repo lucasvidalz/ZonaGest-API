@@ -1,0 +1,6 @@
+# Use SOMENTE se a raiz do Git/GitHub for APENAS esta pasta (só o projeto web).
+# Esse projeto referencia Domain/Application/Infrastructure: o repositório precisa incluir
+# os .csproj irmãos em ../ ou o build vai falhar por outro motivo.
+[build]
+builder = "RAILPACK"
+buildCommand = "dotnet publish -c Release -o out"
