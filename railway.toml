@@ -1,4 +1,5 @@
-# Força build com Docker (evita Nixpacks + dotnet publish --no-restore sem restore da solução).
+# Redundante com railway.json — mantido por compatibilidade.
+# Railway: use Root Directory = pasta que contém este arquivo + Dockerfile + ZonaGest.sln
 [build]
 builder = "DOCKERFILE"
 dockerfilePath = "Dockerfile"

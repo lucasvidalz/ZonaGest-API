@@ -1,0 +1,19 @@
+Railway — pasta raiz do código (obrigatório)
+
+O build com Railpack falha porque só existe um .csproj no contexto. O Dockerfile
+fica nesta pasta (ZonaGest-Api), junto com ZonaGest.sln e os outros projetos.
+
+No Railway: Service → Settings → procurar "Root Directory" / "Source Root" /
+"Watch paths" e definir a raiz do repositório como a pasta que contém:
+  - Dockerfile
+  - railway.json
+  - ZonaGest.sln
+  - ZonaGest.Api/, ZonaGest.Domain/, etc.
+
+Se a raiz estiver apontando só para ZonaGest.Api/, o Railway não vê o Dockerfile
+e usa Railpack (dotnet publish --no-restore) → erro.
+
+Opcional nas Variables do serviço:
+  RAILWAY_DOCKERFILE_PATH=Dockerfile
+
+Depois: novo deploy. Nos logs deve aparecer: "Using detected Dockerfile!"
