@@ -1,0 +1,561 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using ZonaGest.Application.Abstractions;
+using ZonaGest.Application.Dtos;
+using ZonaGest.Domain;
+using ZonaGest.Domain.Entities;
+using ZonaGest.Infrastructure.Persistence;
+
+namespace ZonaGest.Infrastructure.Services;
+
+public class ZonaGestAppService(
+    ZonaGestDbContext db,
+    IJwtTokenService jwt,
+    PasswordHasher<AppUser> passwordHasher) : IZonaGestAppService
+{
+    private static long ToMillis(DateTime utc) =>
+        new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+
+    private static DateTime FromMillis(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
+
+    private static UserDto MapUser(AppUser u) =>
+        new(u.Id.ToString(), u.FullName, u.Email, u.Profile, u.Matricula, u.Status);
+
+    private static EnvironmentDto MapEnv(WorkEnvironment e) =>
+        new(e.Id.ToString(), e.Nome, e.Codigo, e.Unidade, e.Setor, e.Tipo, e.Descricao, e.Criticidade, e.Status);
+
+    private static TaskTemplateDto MapTpl(TaskTemplate t) =>
+        new(
+            t.Id.ToString(),
+            t.Nome,
+            t.Descricao,
+            t.Categoria,
+            t.Prioridade,
+            t.DuracaoEstimadaMinutos,
+            t.AmbienteCompativelId?.ToString(),
+            t.ExigeChecklist,
+            t.ExigeEvidencia,
+            t.Status,
+            t.ChecklistItens.OrderBy(c => c.Ordem).Select(c => c.Texto).ToList());
+
+    private static TaskItemDto MapTask(WorkTask t) =>
+        new(
+            t.Id.ToString(),
+            t.Titulo,
+            t.Descricao,
+            t.AmbienteId.ToString(),
+            t.TaskTemplateId.ToString(),
+            t.ResponsavelUserId.ToString(),
+            t.Prioridade,
+            t.Status,
+            ToMillis(t.DataCriacaoUtc),
+            t.PrazoUtc is { } p ? ToMillis(p) : null,
+            t.DataInicioUtc is { } di ? ToMillis(di) : null,
+            t.DataConclusaoUtc is { } dc ? ToMillis(dc) : null,
+            t.Observacao,
+            t.MotivoPausa);
+
+    public async Task<LoginResponseDto?> LoginAsync(LoginRequestDto request, CancellationToken ct = default)
+    {
+        var email = request.Email.Trim();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email.ToLower() == email.ToLower(), ct);
+        if (user == null) return null;
+        var result = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+        if (result == PasswordVerificationResult.Failed) return null;
+        if (user.Status != EntityStatusType.ATIVO) return null;
+
+        var tracked = await db.Users.FirstAsync(u => u.Id == user.Id, ct);
+        var token = jwt.CreateToken(tracked.Id, tracked.Profile);
+        return new LoginResponseDto(token, MapUser(tracked));
+    }
+
+    public async Task<IReadOnlyList<UserDto>> GetUsersAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) return Array.Empty<UserDto>();
+        var list = await db.Users.AsNoTracking().OrderBy(u => u.FullName).ToListAsync(ct);
+        return list.Select(MapUser).ToList();
+    }
+
+    public async Task<UserDto?> GetUserByIdAsync(CurrentUser current, string userId, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(userId, out var id)) return null;
+        if (!current.IsAdmin && current.Id != id) return null;
+        var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        return u == null ? null : MapUser(u);
+    }
+
+    public async Task<IReadOnlyList<EmployeeDto>> GetEmployeesAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) return Array.Empty<EmployeeDto>();
+        var list = await db.Employees
+            .AsNoTracking()
+            .Include(e => e.EnvironmentLinks)
+            .ToListAsync(ct);
+        return list.Select(e => new EmployeeDto(
+            e.Id.ToString(),
+            e.UserId.ToString(),
+            e.Cargo,
+            e.Turno,
+            e.Telefone,
+            e.EnvironmentLinks.Select(l => l.EnvironmentId.ToString()).ToList())).ToList();
+    }
+
+    public async Task UpsertEmployeeAsync(CurrentUser current, EmployeeUpsertRequestDto dto, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+
+        var defaultPwd = string.IsNullOrWhiteSpace(dto.InitialPassword) ? "ZonaGest#123" : dto.InitialPassword!;
+        Guid userId = dto.UserId != null && Guid.TryParse(dto.UserId, out var u0) ? u0 : Guid.NewGuid();
+        Guid employeeId = dto.EmployeeId != null && Guid.TryParse(dto.EmployeeId, out var e0) ? e0 : Guid.NewGuid();
+
+        var existingEmp = await db.Employees.Include(e => e.User).Include(e => e.EnvironmentLinks)
+            .FirstOrDefaultAsync(e => e.Id == employeeId, ct);
+        if (existingEmp != null)
+        {
+            var usr = existingEmp.User;
+            usr.FullName = dto.Name;
+            usr.Email = dto.Email.Trim();
+            usr.Matricula = dto.Matricula;
+            usr.Profile = dto.Profile;
+            usr.Status = EntityStatusType.ATIVO;
+            existingEmp.Cargo = dto.Cargo;
+            existingEmp.Turno = dto.Turno;
+            existingEmp.Telefone = dto.Telefone;
+            db.EmployeeEnvironments.RemoveRange(existingEmp.EnvironmentLinks);
+            foreach (var aid in dto.AmbientesVinculadosIds ?? Array.Empty<string>())
+            {
+                if (Guid.TryParse(aid, out var envId))
+                    db.EmployeeEnvironments.Add(new EmployeeEnvironmentLink { EmployeeId = existingEmp.Id, EnvironmentId = envId });
+            }
+        }
+        else
+        {
+            var usr = new AppUser
+            {
+                Id = userId,
+                Email = dto.Email.Trim(),
+                FullName = dto.Name,
+                Matricula = dto.Matricula,
+                Profile = dto.Profile,
+                Status = EntityStatusType.ATIVO,
+                PasswordHash = passwordHasher.HashPassword(new AppUser(), defaultPwd),
+            };
+            var emp = new Employee
+            {
+                Id = employeeId,
+                UserId = usr.Id,
+                Cargo = dto.Cargo,
+                Turno = dto.Turno,
+                Telefone = dto.Telefone,
+            };
+            db.Users.Add(usr);
+            db.Employees.Add(emp);
+            foreach (var aid in dto.AmbientesVinculadosIds ?? Array.Empty<string>())
+            {
+                if (Guid.TryParse(aid, out var envId))
+                    db.EmployeeEnvironments.Add(new EmployeeEnvironmentLink { EmployeeId = emp.Id, EnvironmentId = envId });
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteEmployeeAsync(CurrentUser current, string employeeId, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        if (!Guid.TryParse(employeeId, out var eid)) return;
+        var emp = await db.Employees.Include(e => e.User).FirstOrDefaultAsync(e => e.Id == eid, ct);
+        if (emp == null) return;
+        var uid = emp.UserId;
+        var hasTasks = await db.Tasks.AnyAsync(t => t.ResponsavelUserId == uid, ct);
+        if (hasTasks) throw new InvalidOperationException("Não é possível excluir: há tarefas atribuídas a este usuário.");
+        db.EmployeeEnvironments.RemoveRange(await db.EmployeeEnvironments.Where(x => x.EmployeeId == eid).ToListAsync(ct));
+        db.Employees.Remove(emp);
+        db.Users.Remove(emp.User);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<EnvironmentDto>> GetEnvironmentsAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        var list = await db.WorkEnvironments.AsNoTracking().OrderBy(e => e.Nome).ToListAsync(ct);
+        return list.Select(MapEnv).ToList();
+    }
+
+    public async Task UpsertEnvironmentAsync(CurrentUser current, EnvironmentDto dto, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        if (!Guid.TryParse(dto.Id, out var id)) id = Guid.NewGuid();
+        var existing = await db.WorkEnvironments.FindAsync([id], ct);
+        if (existing != null)
+        {
+            existing.Nome = dto.Nome;
+            existing.Codigo = dto.Codigo;
+            existing.Unidade = dto.Unidade;
+            existing.Setor = dto.Setor;
+            existing.Tipo = dto.Tipo;
+            existing.Descricao = dto.Descricao;
+            existing.Criticidade = dto.Criticidade;
+            existing.Status = dto.Status;
+        }
+        else
+        {
+            db.WorkEnvironments.Add(new WorkEnvironment
+            {
+                Id = id,
+                Nome = dto.Nome,
+                Codigo = dto.Codigo,
+                Unidade = dto.Unidade,
+                Setor = dto.Setor,
+                Tipo = dto.Tipo,
+                Descricao = dto.Descricao,
+                Criticidade = dto.Criticidade,
+                Status = dto.Status,
+            });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteEnvironmentAsync(CurrentUser current, string id, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        if (!Guid.TryParse(id, out var eid)) return;
+        var used = await db.Tasks.AnyAsync(t => t.AmbienteId == eid, ct);
+        if (used) throw new InvalidOperationException("Ambiente vinculado a tarefas.");
+        var env = await db.WorkEnvironments.FindAsync([eid], ct);
+        if (env == null) return;
+        db.EmployeeEnvironments.RemoveRange(await db.EmployeeEnvironments.Where(x => x.EnvironmentId == eid).ToListAsync(ct));
+        db.WorkEnvironments.Remove(env);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<TaskTemplateDto>> GetTaskTemplatesAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        var list = await db.TaskTemplates.AsNoTracking().Include(t => t.ChecklistItens).OrderBy(t => t.Nome).ToListAsync(ct);
+        return list.Select(MapTpl).ToList();
+    }
+
+    public async Task UpsertTaskTemplateAsync(CurrentUser current, TaskTemplateDto dto, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        if (!Guid.TryParse(dto.Id, out var id)) id = Guid.NewGuid();
+        Guid? compat = string.IsNullOrEmpty(dto.AmbienteCompativelId) || !Guid.TryParse(dto.AmbienteCompativelId, out var c)
+            ? null
+            : c;
+        var existing = await db.TaskTemplates.Include(t => t.ChecklistItens).FirstOrDefaultAsync(t => t.Id == id, ct);
+        if (existing != null)
+        {
+            existing.Nome = dto.Nome;
+            existing.Descricao = dto.Descricao;
+            existing.Categoria = dto.Categoria;
+            existing.Prioridade = dto.Prioridade;
+            existing.DuracaoEstimadaMinutos = dto.DuracaoEstimadaMinutos;
+            existing.AmbienteCompativelId = compat;
+            existing.ExigeChecklist = dto.ExigeChecklist;
+            existing.ExigeEvidencia = dto.ExigeEvidencia;
+            existing.Status = dto.Status;
+            db.TaskTemplateChecklistItens.RemoveRange(existing.ChecklistItens);
+            var ordem = 0;
+            foreach (var texto in dto.ChecklistItens)
+            {
+                db.TaskTemplateChecklistItens.Add(new TaskTemplateChecklistItem
+                {
+                    Id = Guid.NewGuid(),
+                    TaskTemplateId = existing.Id,
+                    Ordem = ordem++,
+                    Texto = texto,
+                });
+            }
+        }
+        else
+        {
+            var tpl = new TaskTemplate
+            {
+                Id = id,
+                Nome = dto.Nome,
+                Descricao = dto.Descricao,
+                Categoria = dto.Categoria,
+                Prioridade = dto.Prioridade,
+                DuracaoEstimadaMinutos = dto.DuracaoEstimadaMinutos,
+                AmbienteCompativelId = compat,
+                ExigeChecklist = dto.ExigeChecklist,
+                ExigeEvidencia = dto.ExigeEvidencia,
+                Status = dto.Status,
+            };
+            db.TaskTemplates.Add(tpl);
+            var ordem = 0;
+            foreach (var texto in dto.ChecklistItens)
+            {
+                db.TaskTemplateChecklistItens.Add(new TaskTemplateChecklistItem
+                {
+                    Id = Guid.NewGuid(),
+                    TaskTemplateId = tpl.Id,
+                    Ordem = ordem++,
+                    Texto = texto,
+                });
+            }
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteTaskTemplateAsync(CurrentUser current, string id, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        if (!Guid.TryParse(id, out var tid)) return;
+        var used = await db.Tasks.AnyAsync(t => t.TaskTemplateId == tid, ct);
+        if (used) throw new InvalidOperationException("Modelo usado em tarefas.");
+        var tpl = await db.TaskTemplates.Include(t => t.ChecklistItens).FirstOrDefaultAsync(t => t.Id == tid, ct);
+        if (tpl == null) return;
+        db.TaskTemplateChecklistItens.RemoveRange(tpl.ChecklistItens);
+        db.TaskTemplates.Remove(tpl);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<TaskItemDto>> GetTasksAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        IQueryable<WorkTask> q = db.Tasks.AsNoTracking();
+        if (!current.IsAdmin)
+            q = q.Where(t => t.ResponsavelUserId == current.Id);
+        var list = await q.OrderByDescending(t => t.DataCriacaoUtc).ToListAsync(ct);
+        return list.Select(MapTask).ToList();
+    }
+
+    public async Task CreateTaskAsync(CurrentUser current, TaskCreateRequestDto dto, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        var id = dto.Id != null && Guid.TryParse(dto.Id, out var parsed) ? parsed : Guid.NewGuid();
+        if (!Guid.TryParse(dto.AmbienteId, out var envId) || !Guid.TryParse(dto.TipoTarefaId, out var tplId) ||
+            !Guid.TryParse(dto.ResponsavelUserId, out var respId))
+            throw new ArgumentException("IDs inválidos.");
+        var now = DateTime.UtcNow;
+        var prazo = dto.PrazoMillis is { } pm ? FromMillis(pm) : (DateTime?)null;
+        var task = new WorkTask
+        {
+            Id = id,
+            Titulo = dto.Titulo,
+            Descricao = dto.Descricao,
+            AmbienteId = envId,
+            TaskTemplateId = tplId,
+            ResponsavelUserId = respId,
+            Prioridade = dto.Prioridade,
+            Status = TaskStatusType.ATRIBUIDA,
+            DataCriacaoUtc = now,
+            PrazoUtc = prazo,
+        };
+        db.Tasks.Add(task);
+        db.Notifications.Add(new NotificationEntity
+        {
+            Id = Guid.NewGuid(),
+            UsuarioId = respId,
+            Titulo = "Nova tarefa atribuída",
+            Mensagem = $"Você recebeu: {dto.Titulo}",
+            Tipo = NotificationTypeEnum.NOVA_TAREFA,
+            Lida = false,
+            DataHoraUtc = now,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task PatchTaskStatusAsync(CurrentUser current, string taskId, TaskStatusPatchDto dto, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(taskId, out var tid)) return;
+        var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == tid, ct);
+        if (task == null) return;
+        if (!current.IsAdmin && task.ResponsavelUserId != current.Id)
+            throw new UnauthorizedAccessException();
+
+        var now = DateTime.UtcNow;
+        var start = task.DataInicioUtc;
+        if (dto.Status == TaskStatusType.EM_ANDAMENTO && start == null)
+            start = now;
+        var end = dto.Status == TaskStatusType.CONCLUIDA ? now : task.DataConclusaoUtc;
+        task.Status = dto.Status;
+        task.Observacao = dto.Observacao ?? task.Observacao;
+        task.MotivoPausa = dto.MotivoPausa ?? task.MotivoPausa;
+        task.DataInicioUtc = start;
+        task.DataConclusaoUtc = end;
+
+        await db.SaveChangesAsync(ct);
+
+        var adminIds = await db.Users.Where(u => u.Profile == UserProfileType.ADMIN && u.Status == EntityStatusType.ATIVO)
+            .Select(u => u.Id).ToListAsync(ct);
+        foreach (var aid in adminIds)
+        {
+            db.Notifications.Add(new NotificationEntity
+            {
+                Id = Guid.NewGuid(),
+                UsuarioId = aid,
+                Titulo = "Status da tarefa",
+                Mensagem = $"Tarefa \"{task.Titulo}\" agora: {dto.Status}",
+                Tipo = NotificationTypeEnum.MUDANCA_STATUS,
+                Lida = false,
+                DataHoraUtc = now,
+            });
+        }
+    }
+
+    public async Task<IReadOnlyList<TaskHistoryEntryDto>> GetTaskHistoryAsync(CurrentUser current, string? userIdFilter,
+        CancellationToken ct = default)
+    {
+        IQueryable<TaskExecutionHistoryEntry> q = db.TaskExecutionHistory.AsNoTracking();
+        if (current.IsAdmin)
+        {
+            if (!string.IsNullOrEmpty(userIdFilter) && Guid.TryParse(userIdFilter, out var uid))
+                q = q.Where(h => h.UserId == uid);
+        }
+        else
+            q = q.Where(h => h.UserId == current.Id);
+
+        var list = await q.OrderByDescending(h => h.DataHoraUtc).ToListAsync(ct);
+        return list.Select(h => new TaskHistoryEntryDto(
+            h.Id.ToString(),
+            h.TaskId.ToString(),
+            h.UserId.ToString(),
+            h.Descricao,
+            ToMillis(h.DataHoraUtc))).ToList();
+    }
+
+    public async Task AppendTaskHistoryAsync(CurrentUser current, string taskId, TaskHistoryCreateDto dto,
+        CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(taskId, out var tid)) return;
+        var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tid, ct);
+        if (task == null) return;
+        if (!current.IsAdmin && task.ResponsavelUserId != current.Id)
+            throw new UnauthorizedAccessException();
+        db.TaskExecutionHistory.Add(new TaskExecutionHistoryEntry
+        {
+            Id = Guid.NewGuid(),
+            TaskId = tid,
+            UserId = current.Id,
+            Descricao = dto.Descricao,
+            DataHoraUtc = DateTime.UtcNow,
+        });
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<NotificationDto>> GetNotificationsAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        var list = await db.Notifications.AsNoTracking()
+            .Where(n => n.UsuarioId == current.Id)
+            .OrderByDescending(n => n.DataHoraUtc)
+            .ToListAsync(ct);
+        return list.Select(n => new NotificationDto(
+            n.Id.ToString(),
+            n.UsuarioId.ToString(),
+            n.Titulo,
+            n.Mensagem,
+            n.Tipo,
+            n.Lida,
+            ToMillis(n.DataHoraUtc))).ToList();
+    }
+
+    public async Task MarkNotificationReadAsync(CurrentUser current, string id, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(id, out var nid)) return;
+        var n = await db.Notifications.FirstOrDefaultAsync(x => x.Id == nid && x.UsuarioId == current.Id, ct);
+        if (n == null) return;
+        n.Lida = true;
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<OccurrenceDto>> GetOccurrencesAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) return Array.Empty<OccurrenceDto>();
+        var list = await db.Occurrences.AsNoTracking().OrderByDescending(o => o.DataHoraUtc).ToListAsync(ct);
+        return list.Select(o => new OccurrenceDto(
+            o.Id.ToString(),
+            o.TarefaId?.ToString(),
+            o.UsuarioId.ToString(),
+            o.AmbienteId.ToString(),
+            o.Tipo,
+            o.Descricao,
+            ToMillis(o.DataHoraUtc),
+            o.Status)).ToList();
+    }
+
+    public async Task AddOccurrenceAsync(CurrentUser current, OccurrenceCreateDto dto, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(dto.AmbienteId, out var ambId)) throw new ArgumentException("Ambiente inválido.");
+        Guid? taskId = string.IsNullOrEmpty(dto.TarefaId) || !Guid.TryParse(dto.TarefaId, out var tidOcc)
+            ? null
+            : tidOcc;
+        var now = DateTime.UtcNow;
+        var occ = new OccurrenceEntity
+        {
+            Id = Guid.NewGuid(),
+            TarefaId = taskId,
+            UsuarioId = current.Id,
+            AmbienteId = ambId,
+            Tipo = dto.Tipo,
+            Descricao = dto.Descricao,
+            DataHoraUtc = now,
+            Status = OccurrenceStatusType.ABERTA,
+        };
+        db.Occurrences.Add(occ);
+        var adminIds = await db.Users.Where(u => u.Profile == UserProfileType.ADMIN && u.Status == EntityStatusType.ATIVO)
+            .Select(u => u.Id).ToListAsync(ct);
+        foreach (var aid in adminIds)
+        {
+            db.Notifications.Add(new NotificationEntity
+            {
+                Id = Guid.NewGuid(),
+                UsuarioId = aid,
+                Titulo = "Nova ocorrência",
+                Mensagem = dto.Descricao.Length > 120 ? dto.Descricao[..120] : dto.Descricao,
+                Tipo = NotificationTypeEnum.OCORRENCIA,
+                Lida = false,
+                DataHoraUtc = now,
+            });
+        }
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<DashboardSummaryDto> GetDashboardAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        var tasks = await db.Tasks.AsNoTracking().ToListAsync(ct);
+        var envs = await db.WorkEnvironments.AsNoTracking().ToListAsync(ct);
+        var emps = await db.Employees.AsNoTracking().ToListAsync(ct);
+        var users = await db.Users.AsNoTracking().ToListAsync(ct);
+        var now = DateTime.UtcNow;
+        var dayStart = now.Date;
+        return new DashboardSummaryDto(
+            tasks.Count(t => t.Status is TaskStatusType.PENDENTE or TaskStatusType.ATRIBUIDA),
+            tasks.Count(t => t.Status is TaskStatusType.VISUALIZADA or TaskStatusType.EM_ANDAMENTO or TaskStatusType.PAUSADA),
+            tasks.Count(t => t.Status == TaskStatusType.CONCLUIDA && t.DataConclusaoUtc >= dayStart),
+            tasks.Count(t => t.Status == TaskStatusType.ATRASADA),
+            envs.Count(e => e.Criticidade == EnvironmentCriticalityType.CRITICA && e.Status == EntityStatusType.ATIVO),
+            emps.Count(e => users.FirstOrDefault(u => u.Id == e.UserId)?.Status == EntityStatusType.ATIVO));
+    }
+
+    public async Task<ReportSummaryDto> GetReportsAsync(CurrentUser current, CancellationToken ct = default)
+    {
+        if (!current.IsAdmin) throw new UnauthorizedAccessException();
+        var tasks = await db.Tasks.AsNoTracking().ToListAsync(ct);
+        var users = await db.Users.AsNoTracking().ToListAsync(ct);
+        var envs = await db.WorkEnvironments.AsNoTracking().ToListAsync(ct);
+        var workerNames = users.Where(u => u.Profile == UserProfileType.FUNCIONARIO)
+            .ToDictionary(u => u.Id, u => u.FullName);
+        var envNames = envs.ToDictionary(e => e.Id, e => e.Nome);
+        var byStatus = Enum.GetValues<TaskStatusType>()
+            .Select(s => new StatusCountDto(s, tasks.Count(t => t.Status == s)))
+            .ToList();
+        var atrasos = tasks.Where(t => t.Status == TaskStatusType.ATRASADA)
+            .GroupBy(t => workerNames.GetValueOrDefault(t.ResponsavelUserId, t.ResponsavelUserId.ToString()))
+            .Select(g => new LabelCountDto(g.Key, g.Count()))
+            .ToList();
+        var prod = tasks.Where(t => t.Status == TaskStatusType.CONCLUIDA)
+            .GroupBy(t => envNames.GetValueOrDefault(t.AmbienteId, t.AmbienteId.ToString()))
+            .Select(g => new LabelCountDto(g.Key, g.Count()))
+            .ToList();
+        var concluded = tasks.Count(t => t.Status == TaskStatusType.CONCLUIDA);
+        var period = new List<LabelCountDto>
+        {
+            new("Sem 1", 4),
+            new("Sem 2", 7),
+            new("Sem 3", 5),
+            new("Sem 4", concluded),
+        };
+        return new ReportSummaryDto(period, atrasos, prod, byStatus);
+    }
+}

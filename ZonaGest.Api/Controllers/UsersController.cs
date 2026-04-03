@@ -1,0 +1,29 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using ZonaGest.Api.Extensions;
+using ZonaGest.Application.Abstractions;
+
+namespace ZonaGest.Api.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/[controller]")]
+public class UsersController(IZonaGestAppService app) : ControllerBase
+{
+    [HttpGet]
+    [Authorize(Roles = "ADMIN")]
+    public async Task<IActionResult> List(CancellationToken ct)
+    {
+        var current = User.ToCurrentUser();
+        return Ok(await app.GetUsersAsync(current, ct));
+    }
+
+    [HttpGet("{id}")]
+    public async Task<IActionResult> Get(string id, CancellationToken ct)
+    {
+        var current = User.ToCurrentUser();
+        var u = await app.GetUserByIdAsync(current, id, ct);
+        if (u == null) return NotFound();
+        return Ok(u);
+    }
+}

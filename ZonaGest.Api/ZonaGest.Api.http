@@ -1,0 +1,6 @@
+@ZonaGest.Api_HostAddress = http://localhost:5234
+
+GET {{ZonaGest.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

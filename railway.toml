@@ -1,0 +1,4 @@
+# Força build com Docker (evita Nixpacks + dotnet publish --no-restore sem restore da solução).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
