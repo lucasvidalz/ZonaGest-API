@@ -8,11 +8,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.0" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="7.2.0" />
   </ItemGroup>
 
@@ -20,5 +15,10 @@
     <ProjectReference Include="..\ZonaGest.Application\ZonaGest.Application.csproj" />
     <ProjectReference Include="..\ZonaGest.Infrastructure\ZonaGest.Infrastructure.csproj" />
   </ItemGroup>
+
+  <!-- Railpack: publish com flag no-restore pode deixar pacotes NuGet inconsistentes (NETSDK1064). -->
+  <Target Name="RestoreImmediatelyBeforePublish" BeforeTargets="Publish">
+    <Exec Command="dotnet restore &quot;$(MSBuildProjectFullPath)&quot;" WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
 
 </Project>
