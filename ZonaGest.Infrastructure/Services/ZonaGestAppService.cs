@@ -55,6 +55,18 @@ public class ZonaGestAppService(
             t.Observacao,
             t.MotivoPausa);
 
+    private async Task<Guid> RequireTenantAdminIdAsync(CurrentUser current, CancellationToken ct)
+    {
+        if (current.IsAdmin) return current.Id;
+        var tid = await db.Users.AsNoTracking()
+            .Where(u => u.Id == current.Id)
+            .Select(u => u.TenantAdminId)
+            .FirstOrDefaultAsync(ct);
+        if (tid == Guid.Empty)
+            throw new UnauthorizedAccessException();
+        return tid;
+    }
+
     public async Task<LoginResponseDto?> LoginAsync(LoginRequestDto request, CancellationToken ct = default)
     {
         var email = request.Email.Trim();
@@ -96,6 +108,7 @@ public class ZonaGestAppService(
             Status = EntityStatusType.ATIVO,
             PasswordHash = passwordHasher.HashPassword(new AppUser(), request.Password),
         };
+        user.TenantAdminId = user.Id;
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
 
@@ -106,16 +119,26 @@ public class ZonaGestAppService(
     public async Task<IReadOnlyList<UserDto>> GetUsersAsync(CurrentUser current, CancellationToken ct = default)
     {
         if (!current.IsAdmin) return Array.Empty<UserDto>();
-        var list = await db.Users.AsNoTracking().OrderBy(u => u.FullName).ToListAsync(ct);
+        var list = await db.Users.AsNoTracking()
+            .Where(u => u.TenantAdminId == current.Id)
+            .OrderBy(u => u.FullName)
+            .ToListAsync(ct);
         return list.Select(MapUser).ToList();
     }
 
     public async Task<UserDto?> GetUserByIdAsync(CurrentUser current, string userId, CancellationToken ct = default)
     {
         if (!Guid.TryParse(userId, out var id)) return null;
-        if (!current.IsAdmin && current.Id != id) return null;
-        var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return u == null ? null : MapUser(u);
+        if (current.IsAdmin)
+        {
+            var u = await db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == id && x.TenantAdminId == current.Id, ct);
+            return u == null ? null : MapUser(u);
+        }
+
+        if (current.Id != id) return null;
+        var self = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        return self == null ? null : MapUser(self);
     }
 
     public async Task<IReadOnlyList<EmployeeDto>> GetEmployeesAsync(CurrentUser current, CancellationToken ct = default)
@@ -123,7 +146,9 @@ public class ZonaGestAppService(
         if (!current.IsAdmin) return Array.Empty<EmployeeDto>();
         var list = await db.Employees
             .AsNoTracking()
+            .Include(e => e.User)
             .Include(e => e.EnvironmentLinks)
+            .Where(e => e.User.TenantAdminId == current.Id)
             .ToListAsync(ct);
         return list.Select(e => new EmployeeDto(
             e.Id.ToString(),
@@ -143,7 +168,7 @@ public class ZonaGestAppService(
         Guid employeeId = dto.EmployeeId != null && Guid.TryParse(dto.EmployeeId, out var e0) ? e0 : Guid.NewGuid();
 
         var existingEmp = await db.Employees.Include(e => e.User).Include(e => e.EnvironmentLinks)
-            .FirstOrDefaultAsync(e => e.Id == employeeId, ct);
+            .FirstOrDefaultAsync(e => e.Id == employeeId && e.User.TenantAdminId == current.Id, ct);
         if (existingEmp != null)
         {
             var usr = existingEmp.User;
@@ -158,7 +183,8 @@ public class ZonaGestAppService(
             db.EmployeeEnvironments.RemoveRange(existingEmp.EnvironmentLinks);
             foreach (var aid in dto.AmbientesVinculadosIds ?? Array.Empty<string>())
             {
-                if (Guid.TryParse(aid, out var envId))
+                if (Guid.TryParse(aid, out var envId) &&
+                    await db.WorkEnvironments.AnyAsync(w => w.Id == envId && w.TenantAdminId == current.Id, ct))
                     db.EmployeeEnvironments.Add(new EmployeeEnvironmentLink { EmployeeId = existingEmp.Id, EnvironmentId = envId });
             }
         }
@@ -168,6 +194,7 @@ public class ZonaGestAppService(
             var usr = new AppUser
             {
                 Id = userId,
+                TenantAdminId = current.Id,
                 Email = dto.Email.Trim(),
                 FullName = dto.Name,
                 Matricula = dto.Matricula,
@@ -187,7 +214,8 @@ public class ZonaGestAppService(
             db.Employees.Add(emp);
             foreach (var aid in dto.AmbientesVinculadosIds ?? Array.Empty<string>())
             {
-                if (Guid.TryParse(aid, out var envId))
+                if (Guid.TryParse(aid, out var envId) &&
+                    await db.WorkEnvironments.AnyAsync(w => w.Id == envId && w.TenantAdminId == current.Id, ct))
                     db.EmployeeEnvironments.Add(new EmployeeEnvironmentLink { EmployeeId = emp.Id, EnvironmentId = envId });
             }
         }
@@ -199,10 +227,11 @@ public class ZonaGestAppService(
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
         if (!Guid.TryParse(employeeId, out var eid)) return;
-        var emp = await db.Employees.Include(e => e.User).FirstOrDefaultAsync(e => e.Id == eid, ct);
+        var emp = await db.Employees.Include(e => e.User)
+            .FirstOrDefaultAsync(e => e.Id == eid && e.User.TenantAdminId == current.Id, ct);
         if (emp == null) return;
         var uid = emp.UserId;
-        var hasTasks = await db.Tasks.AnyAsync(t => t.ResponsavelUserId == uid, ct);
+        var hasTasks = await db.Tasks.AnyAsync(t => t.TenantAdminId == current.Id && t.ResponsavelUserId == uid, ct);
         if (hasTasks) throw new InvalidOperationException("Não é possível excluir: há tarefas atribuídas a este usuário.");
         db.EmployeeEnvironments.RemoveRange(await db.EmployeeEnvironments.Where(x => x.EmployeeId == eid).ToListAsync(ct));
         db.Employees.Remove(emp);
@@ -212,17 +241,37 @@ public class ZonaGestAppService(
 
     public async Task<IReadOnlyList<EnvironmentDto>> GetEnvironmentsAsync(CurrentUser current, CancellationToken ct = default)
     {
-        var list = await db.WorkEnvironments.AsNoTracking().OrderBy(e => e.Nome).ToListAsync(ct);
-        return list.Select(MapEnv).ToList();
+        if (current.IsAdmin)
+        {
+            var list = await db.WorkEnvironments.AsNoTracking()
+                .Where(e => e.TenantAdminId == current.Id)
+                .OrderBy(e => e.Nome)
+                .ToListAsync(ct);
+            return list.Select(MapEnv).ToList();
+        }
+
+        var tenant = await RequireTenantAdminIdAsync(current, ct);
+        var allowedEnvIds = await db.EmployeeEnvironments
+            .Where(link => db.Employees.Any(em => em.Id == link.EmployeeId && em.UserId == current.Id))
+            .Select(link => link.EnvironmentId)
+            .Distinct()
+            .ToListAsync(ct);
+        var listEmp = await db.WorkEnvironments.AsNoTracking()
+            .Where(e => e.TenantAdminId == tenant && allowedEnvIds.Contains(e.Id))
+            .OrderBy(e => e.Nome)
+            .ToListAsync(ct);
+        return listEmp.Select(MapEnv).ToList();
     }
 
     public async Task UpsertEnvironmentAsync(CurrentUser current, EnvironmentDto dto, CancellationToken ct = default)
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
         if (!Guid.TryParse(dto.Id, out var id)) id = Guid.NewGuid();
-        var existing = await db.WorkEnvironments.FindAsync([id], ct);
+        var existing = await db.WorkEnvironments.FirstOrDefaultAsync(e => e.Id == id, ct);
         if (existing != null)
         {
+            if (existing.TenantAdminId != current.Id)
+                throw new UnauthorizedAccessException();
             existing.Nome = dto.Nome;
             existing.Codigo = dto.Codigo;
             existing.Unidade = dto.Unidade;
@@ -237,6 +286,7 @@ public class ZonaGestAppService(
             db.WorkEnvironments.Add(new WorkEnvironment
             {
                 Id = id,
+                TenantAdminId = current.Id,
                 Nome = dto.Nome,
                 Codigo = dto.Codigo,
                 Unidade = dto.Unidade,
@@ -254,12 +304,12 @@ public class ZonaGestAppService(
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
         if (!Guid.TryParse(id, out var eid)) return;
-        var used = await db.Tasks.AnyAsync(t => t.AmbienteId == eid, ct);
-        if (used) throw new InvalidOperationException("Ambiente vinculado a tarefas.");
-        var hasOccurrences = await db.Occurrences.AnyAsync(o => o.AmbienteId == eid, ct);
-        if (hasOccurrences) throw new InvalidOperationException("Não é possível excluir: há ocorrências registradas neste ambiente.");
-        var env = await db.WorkEnvironments.FindAsync([eid], ct);
+        var env = await db.WorkEnvironments.FirstOrDefaultAsync(e => e.Id == eid && e.TenantAdminId == current.Id, ct);
         if (env == null) return;
+        var used = await db.Tasks.AnyAsync(t => t.AmbienteId == eid && t.TenantAdminId == current.Id, ct);
+        if (used) throw new InvalidOperationException("Ambiente vinculado a tarefas.");
+        var hasOccurrences = await db.Occurrences.AnyAsync(o => o.AmbienteId == eid && o.TenantAdminId == current.Id, ct);
+        if (hasOccurrences) throw new InvalidOperationException("Não é possível excluir: há ocorrências registradas neste ambiente.");
         db.EmployeeEnvironments.RemoveRange(await db.EmployeeEnvironments.Where(x => x.EnvironmentId == eid).ToListAsync(ct));
         db.WorkEnvironments.Remove(env);
         await db.SaveChangesAsync(ct);
@@ -267,7 +317,12 @@ public class ZonaGestAppService(
 
     public async Task<IReadOnlyList<TaskTemplateDto>> GetTaskTemplatesAsync(CurrentUser current, CancellationToken ct = default)
     {
-        var list = await db.TaskTemplates.AsNoTracking().Include(t => t.ChecklistItens).OrderBy(t => t.Nome).ToListAsync(ct);
+        var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
+        var list = await db.TaskTemplates.AsNoTracking()
+            .Include(t => t.ChecklistItens)
+            .Where(t => t.TenantAdminId == tenant)
+            .OrderBy(t => t.Nome)
+            .ToListAsync(ct);
         return list.Select(MapTpl).ToList();
     }
 
@@ -278,9 +333,14 @@ public class ZonaGestAppService(
         Guid? compat = string.IsNullOrEmpty(dto.AmbienteCompativelId) || !Guid.TryParse(dto.AmbienteCompativelId, out var c)
             ? null
             : c;
+        if (compat is { } cid &&
+            !await db.WorkEnvironments.AnyAsync(w => w.Id == cid && w.TenantAdminId == current.Id, ct))
+            throw new ArgumentException("Ambiente compatível inválido ou de outra organização.");
         var existing = await db.TaskTemplates.Include(t => t.ChecklistItens).FirstOrDefaultAsync(t => t.Id == id, ct);
         if (existing != null)
         {
+            if (existing.TenantAdminId != current.Id)
+                throw new UnauthorizedAccessException();
             existing.Nome = dto.Nome;
             existing.Descricao = dto.Descricao;
             existing.Categoria = dto.Categoria;
@@ -308,6 +368,7 @@ public class ZonaGestAppService(
             var tpl = new TaskTemplate
             {
                 Id = id,
+                TenantAdminId = current.Id,
                 Nome = dto.Nome,
                 Descricao = dto.Descricao,
                 Categoria = dto.Categoria,
@@ -338,9 +399,10 @@ public class ZonaGestAppService(
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
         if (!Guid.TryParse(id, out var tid)) return;
-        var used = await db.Tasks.AnyAsync(t => t.TaskTemplateId == tid, ct);
+        var used = await db.Tasks.AnyAsync(t => t.TaskTemplateId == tid && t.TenantAdminId == current.Id, ct);
         if (used) throw new InvalidOperationException("Modelo usado em tarefas.");
-        var tpl = await db.TaskTemplates.Include(t => t.ChecklistItens).FirstOrDefaultAsync(t => t.Id == tid, ct);
+        var tpl = await db.TaskTemplates.Include(t => t.ChecklistItens)
+            .FirstOrDefaultAsync(t => t.Id == tid && t.TenantAdminId == current.Id, ct);
         if (tpl == null) return;
         db.TaskTemplateChecklistItens.RemoveRange(tpl.ChecklistItens);
         db.TaskTemplates.Remove(tpl);
@@ -349,7 +411,8 @@ public class ZonaGestAppService(
 
     public async Task<IReadOnlyList<TaskItemDto>> GetTasksAsync(CurrentUser current, CancellationToken ct = default)
     {
-        IQueryable<WorkTask> q = db.Tasks.AsNoTracking();
+        var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
+        IQueryable<WorkTask> q = db.Tasks.AsNoTracking().Where(t => t.TenantAdminId == tenant);
         if (!current.IsAdmin)
             q = q.Where(t => t.ResponsavelUserId == current.Id);
         var list = await q.OrderByDescending(t => t.DataCriacaoUtc).ToListAsync(ct);
@@ -363,11 +426,16 @@ public class ZonaGestAppService(
         if (!Guid.TryParse(dto.AmbienteId, out var envId) || !Guid.TryParse(dto.TipoTarefaId, out var tplId) ||
             !Guid.TryParse(dto.ResponsavelUserId, out var respId))
             throw new ArgumentException("IDs inválidos.");
+        if (!await db.WorkEnvironments.AnyAsync(w => w.Id == envId && w.TenantAdminId == current.Id, ct) ||
+            !await db.TaskTemplates.AnyAsync(t => t.Id == tplId && t.TenantAdminId == current.Id, ct) ||
+            !await db.Users.AnyAsync(u => u.Id == respId && u.TenantAdminId == current.Id, ct))
+            throw new ArgumentException("Ambiente, modelo ou responsável inválido para esta organização.");
         var now = DateTime.UtcNow;
         var prazo = dto.PrazoMillis is { } pm ? FromMillis(pm) : (DateTime?)null;
         var task = new WorkTask
         {
             Id = id,
+            TenantAdminId = current.Id,
             Titulo = dto.Titulo,
             Descricao = dto.Descricao,
             AmbienteId = envId,
@@ -397,7 +465,12 @@ public class ZonaGestAppService(
         if (!Guid.TryParse(taskId, out var tid)) return;
         var task = await db.Tasks.FirstOrDefaultAsync(t => t.Id == tid, ct);
         if (task == null) return;
-        if (!current.IsAdmin && task.ResponsavelUserId != current.Id)
+        if (current.IsAdmin)
+        {
+            if (task.TenantAdminId != current.Id)
+                throw new UnauthorizedAccessException();
+        }
+        else if (task.ResponsavelUserId != current.Id)
             throw new UnauthorizedAccessException();
 
         var now = DateTime.UtcNow;
@@ -411,23 +484,17 @@ public class ZonaGestAppService(
         task.DataInicioUtc = start;
         task.DataConclusaoUtc = end;
 
-        await db.SaveChangesAsync(ct);
-
-        var adminIds = await db.Users.Where(u => u.Profile == UserProfileType.ADMIN && u.Status == EntityStatusType.ATIVO)
-            .Select(u => u.Id).ToListAsync(ct);
-        foreach (var aid in adminIds)
+        db.Notifications.Add(new NotificationEntity
         {
-            db.Notifications.Add(new NotificationEntity
-            {
-                Id = Guid.NewGuid(),
-                UsuarioId = aid,
-                Titulo = "Status da tarefa",
-                Mensagem = $"Tarefa \"{task.Titulo}\" agora: {dto.Status}",
-                Tipo = NotificationTypeEnum.MUDANCA_STATUS,
-                Lida = false,
-                DataHoraUtc = now,
-            });
-        }
+            Id = Guid.NewGuid(),
+            UsuarioId = task.TenantAdminId,
+            Titulo = "Status da tarefa",
+            Mensagem = $"Tarefa \"{task.Titulo}\" agora: {dto.Status}",
+            Tipo = NotificationTypeEnum.MUDANCA_STATUS,
+            Lida = false,
+            DataHoraUtc = now,
+        });
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task<IReadOnlyList<TaskHistoryEntryDto>> GetTaskHistoryAsync(CurrentUser current, string? userIdFilter,
@@ -436,11 +503,18 @@ public class ZonaGestAppService(
         IQueryable<TaskExecutionHistoryEntry> q = db.TaskExecutionHistory.AsNoTracking();
         if (current.IsAdmin)
         {
-            if (!string.IsNullOrEmpty(userIdFilter) && Guid.TryParse(userIdFilter, out var uid))
+            var tenantTaskIds = db.Tasks.Where(t => t.TenantAdminId == current.Id).Select(t => t.Id);
+            q = q.Where(h => tenantTaskIds.Contains(h.TaskId));
+            if (!string.IsNullOrEmpty(userIdFilter) && Guid.TryParse(userIdFilter, out var uid) &&
+                await db.Users.AnyAsync(u => u.Id == uid && u.TenantAdminId == current.Id, ct))
                 q = q.Where(h => h.UserId == uid);
         }
         else
-            q = q.Where(h => h.UserId == current.Id);
+        {
+            var tenant = await RequireTenantAdminIdAsync(current, ct);
+            var tenantTaskIds = db.Tasks.Where(t => t.TenantAdminId == tenant).Select(t => t.Id);
+            q = q.Where(h => h.UserId == current.Id && tenantTaskIds.Contains(h.TaskId));
+        }
 
         var list = await q.OrderByDescending(h => h.DataHoraUtc).ToListAsync(ct);
         return list.Select(h => new TaskHistoryEntryDto(
@@ -457,7 +531,12 @@ public class ZonaGestAppService(
         if (!Guid.TryParse(taskId, out var tid)) return;
         var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tid, ct);
         if (task == null) return;
-        if (!current.IsAdmin && task.ResponsavelUserId != current.Id)
+        if (current.IsAdmin)
+        {
+            if (task.TenantAdminId != current.Id)
+                throw new UnauthorizedAccessException();
+        }
+        else if (task.ResponsavelUserId != current.Id)
             throw new UnauthorizedAccessException();
         db.TaskExecutionHistory.Add(new TaskExecutionHistoryEntry
         {
@@ -498,7 +577,10 @@ public class ZonaGestAppService(
     public async Task<IReadOnlyList<OccurrenceDto>> GetOccurrencesAsync(CurrentUser current, CancellationToken ct = default)
     {
         if (!current.IsAdmin) return Array.Empty<OccurrenceDto>();
-        var list = await db.Occurrences.AsNoTracking().OrderByDescending(o => o.DataHoraUtc).ToListAsync(ct);
+        var list = await db.Occurrences.AsNoTracking()
+            .Where(o => o.TenantAdminId == current.Id)
+            .OrderByDescending(o => o.DataHoraUtc)
+            .ToListAsync(ct);
         return list.Select(o => new OccurrenceDto(
             o.Id.ToString(),
             o.TarefaId?.ToString(),
@@ -512,14 +594,26 @@ public class ZonaGestAppService(
 
     public async Task AddOccurrenceAsync(CurrentUser current, OccurrenceCreateDto dto, CancellationToken ct = default)
     {
+        var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
         if (!Guid.TryParse(dto.AmbienteId, out var ambId)) throw new ArgumentException("Ambiente inválido.");
+        var env = await db.WorkEnvironments.AsNoTracking()
+            .FirstOrDefaultAsync(e => e.Id == ambId && e.TenantAdminId == tenant, ct);
+        if (env == null) throw new ArgumentException("Ambiente inválido.");
         Guid? taskId = string.IsNullOrEmpty(dto.TarefaId) || !Guid.TryParse(dto.TarefaId, out var tidOcc)
             ? null
             : tidOcc;
+        if (taskId is { } tId)
+        {
+            var wt = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tId, ct);
+            if (wt == null || wt.TenantAdminId != tenant)
+                throw new ArgumentException("Tarefa inválida para este ambiente.");
+        }
+
         var now = DateTime.UtcNow;
         var occ = new OccurrenceEntity
         {
             Id = Guid.NewGuid(),
+            TenantAdminId = tenant,
             TarefaId = taskId,
             UsuarioId = current.Id,
             AmbienteId = ambId,
@@ -529,31 +623,29 @@ public class ZonaGestAppService(
             Status = OccurrenceStatusType.ABERTA,
         };
         db.Occurrences.Add(occ);
-        var adminIds = await db.Users.Where(u => u.Profile == UserProfileType.ADMIN && u.Status == EntityStatusType.ATIVO)
-            .Select(u => u.Id).ToListAsync(ct);
-        foreach (var aid in adminIds)
+        db.Notifications.Add(new NotificationEntity
         {
-            db.Notifications.Add(new NotificationEntity
-            {
-                Id = Guid.NewGuid(),
-                UsuarioId = aid,
-                Titulo = "Nova ocorrência",
-                Mensagem = dto.Descricao.Length > 120 ? dto.Descricao[..120] : dto.Descricao,
-                Tipo = NotificationTypeEnum.OCORRENCIA,
-                Lida = false,
-                DataHoraUtc = now,
-            });
-        }
+            Id = Guid.NewGuid(),
+            UsuarioId = env.TenantAdminId,
+            Titulo = "Nova ocorrência",
+            Mensagem = dto.Descricao.Length > 120 ? dto.Descricao[..120] : dto.Descricao,
+            Tipo = NotificationTypeEnum.OCORRENCIA,
+            Lida = false,
+            DataHoraUtc = now,
+        });
         await db.SaveChangesAsync(ct);
     }
 
     public async Task<DashboardSummaryDto> GetDashboardAsync(CurrentUser current, CancellationToken ct = default)
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
-        var tasks = await db.Tasks.AsNoTracking().ToListAsync(ct);
-        var envs = await db.WorkEnvironments.AsNoTracking().ToListAsync(ct);
-        var emps = await db.Employees.AsNoTracking().ToListAsync(ct);
-        var users = await db.Users.AsNoTracking().ToListAsync(ct);
+        var tasks = await db.Tasks.AsNoTracking().Where(t => t.TenantAdminId == current.Id).ToListAsync(ct);
+        var envs = await db.WorkEnvironments.AsNoTracking().Where(e => e.TenantAdminId == current.Id).ToListAsync(ct);
+        var emps = await db.Employees.AsNoTracking()
+            .Include(e => e.User)
+            .Where(e => e.User.TenantAdminId == current.Id)
+            .ToListAsync(ct);
+        var users = await db.Users.AsNoTracking().Where(u => u.TenantAdminId == current.Id).ToListAsync(ct);
         var now = DateTime.UtcNow;
         var dayStart = now.Date;
         return new DashboardSummaryDto(
@@ -568,9 +660,9 @@ public class ZonaGestAppService(
     public async Task<ReportSummaryDto> GetReportsAsync(CurrentUser current, CancellationToken ct = default)
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
-        var tasks = await db.Tasks.AsNoTracking().ToListAsync(ct);
-        var users = await db.Users.AsNoTracking().ToListAsync(ct);
-        var envs = await db.WorkEnvironments.AsNoTracking().ToListAsync(ct);
+        var tasks = await db.Tasks.AsNoTracking().Where(t => t.TenantAdminId == current.Id).ToListAsync(ct);
+        var users = await db.Users.AsNoTracking().Where(u => u.TenantAdminId == current.Id).ToListAsync(ct);
+        var envs = await db.WorkEnvironments.AsNoTracking().Where(e => e.TenantAdminId == current.Id).ToListAsync(ct);
         var workerNames = users.Where(u => u.Profile == UserProfileType.FUNCIONARIO)
             .ToDictionary(u => u.Id, u => u.FullName);
         var envNames = envs.ToDictionary(e => e.Id, e => e.Nome);

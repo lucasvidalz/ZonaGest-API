@@ -3,6 +3,7 @@ namespace ZonaGest.Domain.Entities;
 public class WorkTask
 {
     public Guid Id { get; set; }
+    public Guid TenantAdminId { get; set; }
     public string Titulo { get; set; } = "";
     public string Descricao { get; set; } = "";
     public Guid AmbienteId { get; set; }

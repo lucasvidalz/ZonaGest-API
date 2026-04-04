@@ -1,3 +1,9 @@
 # Configuração local com segredos — copie appsettings.Development.json.example
 ZonaGest.Api/appsettings.Development.json
 **/appsettings.*.local.json
+
+# Build / IDE
+[Bb]in/
+[Oo]bj/
+*.user
+.vs/

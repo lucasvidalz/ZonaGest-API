@@ -23,6 +23,7 @@ public static class DataSeeder
         var adminUser = new AppUser
         {
             Id = adminId,
+            TenantAdminId = adminId,
             Email = "admin@zonagest.com",
             FullName = "Ana Administradora",
             Matricula = "A-001",
@@ -33,6 +34,7 @@ public static class DataSeeder
         var funcUser = new AppUser
         {
             Id = funcId,
+            TenantAdminId = adminId,
             Email = "func@zonagest.com",
             FullName = "Bruno Funcionário",
             Matricula = "F-100",
@@ -47,6 +49,7 @@ public static class DataSeeder
             new WorkEnvironment
             {
                 Id = env1,
+                TenantAdminId = adminId,
                 Nome = "Linha de produção A",
                 Codigo = "LPA-01",
                 Unidade = "SP-1",
@@ -59,6 +62,7 @@ public static class DataSeeder
             new WorkEnvironment
             {
                 Id = env2,
+                TenantAdminId = adminId,
                 Nome = "Depósito frio",
                 Codigo = "DEP-C",
                 Unidade = "SP-1",
@@ -81,6 +85,7 @@ public static class DataSeeder
         var template1 = new TaskTemplate
         {
             Id = tpl1,
+            TenantAdminId = adminId,
             Nome = "Inspeção de segurança",
             Descricao = "Checklist padrão de EPI e rotas.",
             Categoria = "Segurança",
@@ -93,6 +98,7 @@ public static class DataSeeder
         var template2 = new TaskTemplate
         {
             Id = tpl2,
+            TenantAdminId = adminId,
             Nome = "Higienização",
             Descricao = "Limpeza conforme POP.",
             Categoria = "Qualidade",
@@ -113,6 +119,7 @@ public static class DataSeeder
             new WorkTask
             {
                 Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"),
+                TenantAdminId = adminId,
                 Titulo = "Inspeção matinal — Linha A",
                 Descricao = "Executar checklist tpl-1.",
                 AmbienteId = env1,
@@ -126,6 +133,7 @@ public static class DataSeeder
             new WorkTask
             {
                 Id = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2"),
+                TenantAdminId = adminId,
                 Titulo = "Conferência depósito",
                 Descricao = "Verificar temperatura e lacres.",
                 AmbienteId = env2,

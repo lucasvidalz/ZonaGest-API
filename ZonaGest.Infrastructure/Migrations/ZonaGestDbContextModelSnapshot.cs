@@ -54,10 +54,15 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("TenantAdminId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("TenantAdminId");
 
                     b.ToTable("users", (string)null);
                 });
@@ -167,6 +172,9 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.Property<Guid?>("TarefaId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("TenantAdminId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Tipo")
                         .HasColumnType("integer");
 
@@ -178,6 +186,8 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.HasIndex("AmbienteId");
 
                     b.HasIndex("TarefaId");
+
+                    b.HasIndex("TenantAdminId");
 
                     b.HasIndex("UsuarioId");
 
@@ -252,9 +262,14 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("TenantAdminId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AmbienteCompativelId");
+
+                    b.HasIndex("TenantAdminId");
 
                     b.ToTable("task_templates", (string)null);
                 });
@@ -315,6 +330,9 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<Guid>("TenantAdminId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Tipo")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -326,6 +344,8 @@ namespace ZonaGest.Infrastructure.Migrations
                         .HasColumnType("character varying(120)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("TenantAdminId");
 
                     b.ToTable("work_environments", (string)null);
                 });
@@ -376,6 +396,9 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.Property<Guid>("TaskTemplateId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid>("TenantAdminId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Titulo")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -389,7 +412,18 @@ namespace ZonaGest.Infrastructure.Migrations
 
                     b.HasIndex("TaskTemplateId");
 
+                    b.HasIndex("TenantAdminId");
+
                     b.ToTable("work_tasks", (string)null);
+                });
+
+            modelBuilder.Entity("ZonaGest.Domain.Entities.AppUser", b =>
+                {
+                    b.HasOne("ZonaGest.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("TenantAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ZonaGest.Domain.Entities.Employee", b =>
@@ -446,6 +480,12 @@ namespace ZonaGest.Infrastructure.Migrations
                         .HasForeignKey("TarefaId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("ZonaGest.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("TenantAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("ZonaGest.Domain.Entities.AppUser", "Usuario")
                         .WithMany()
                         .HasForeignKey("UsuarioId")
@@ -485,6 +525,12 @@ namespace ZonaGest.Infrastructure.Migrations
                         .HasForeignKey("AmbienteCompativelId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("ZonaGest.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("TenantAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("AmbienteCompativel");
                 });
 
@@ -497,6 +543,15 @@ namespace ZonaGest.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("TaskTemplate");
+                });
+
+            modelBuilder.Entity("ZonaGest.Domain.Entities.WorkEnvironment", b =>
+                {
+                    b.HasOne("ZonaGest.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("TenantAdminId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ZonaGest.Domain.Entities.WorkTask", b =>
@@ -516,6 +571,12 @@ namespace ZonaGest.Infrastructure.Migrations
                     b.HasOne("ZonaGest.Domain.Entities.TaskTemplate", "TaskTemplate")
                         .WithMany()
                         .HasForeignKey("TaskTemplateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ZonaGest.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("TenantAdminId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

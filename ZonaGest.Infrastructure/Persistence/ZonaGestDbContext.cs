@@ -22,11 +22,14 @@ public class ZonaGestDbContext(DbContextOptions<ZonaGestDbContext> options) : Db
         {
             e.ToTable("users");
             e.HasKey(x => x.Id);
+            e.Property(x => x.TenantAdminId).IsRequired();
             e.Property(x => x.Email).HasMaxLength(320).IsRequired();
             e.Property(x => x.PasswordHash).HasMaxLength(500).IsRequired();
             e.Property(x => x.FullName).HasMaxLength(200).IsRequired();
             e.Property(x => x.Matricula).HasMaxLength(50).IsRequired();
             e.HasIndex(x => x.Email).IsUnique();
+            e.HasIndex(x => x.TenantAdminId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.TenantAdminId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.Employee).WithOne(x => x.User).HasForeignKey<Employee>(x => x.UserId);
         });
 
@@ -43,6 +46,9 @@ public class ZonaGestDbContext(DbContextOptions<ZonaGestDbContext> options) : Db
         {
             e.ToTable("work_environments");
             e.HasKey(x => x.Id);
+            e.Property(x => x.TenantAdminId).IsRequired();
+            e.HasIndex(x => x.TenantAdminId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.TenantAdminId).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Nome).HasMaxLength(200).IsRequired();
             e.Property(x => x.Codigo).HasMaxLength(80).IsRequired();
             e.Property(x => x.Unidade).HasMaxLength(120);
@@ -63,6 +69,9 @@ public class ZonaGestDbContext(DbContextOptions<ZonaGestDbContext> options) : Db
         {
             e.ToTable("task_templates");
             e.HasKey(x => x.Id);
+            e.Property(x => x.TenantAdminId).IsRequired();
+            e.HasIndex(x => x.TenantAdminId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.TenantAdminId).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Nome).HasMaxLength(200).IsRequired();
             e.Property(x => x.Descricao).HasMaxLength(4000);
             e.Property(x => x.Categoria).HasMaxLength(120);
@@ -81,6 +90,9 @@ public class ZonaGestDbContext(DbContextOptions<ZonaGestDbContext> options) : Db
         {
             e.ToTable("work_tasks");
             e.HasKey(x => x.Id);
+            e.Property(x => x.TenantAdminId).IsRequired();
+            e.HasIndex(x => x.TenantAdminId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.TenantAdminId).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Titulo).HasMaxLength(300).IsRequired();
             e.Property(x => x.Descricao).HasMaxLength(4000);
             e.Property(x => x.Observacao).HasMaxLength(4000);
@@ -112,6 +124,9 @@ public class ZonaGestDbContext(DbContextOptions<ZonaGestDbContext> options) : Db
         {
             e.ToTable("occurrences");
             e.HasKey(x => x.Id);
+            e.Property(x => x.TenantAdminId).IsRequired();
+            e.HasIndex(x => x.TenantAdminId);
+            e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.TenantAdminId).OnDelete(DeleteBehavior.Restrict);
             e.Property(x => x.Descricao).HasMaxLength(4000).IsRequired();
             e.HasOne(x => x.Tarefa).WithMany().HasForeignKey(x => x.TarefaId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Usuario).WithMany().HasForeignKey(x => x.UsuarioId).OnDelete(DeleteBehavior.Restrict);

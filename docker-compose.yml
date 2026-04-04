@@ -1,0 +1,45 @@
+# API + PostgreSQL local. Em cada `docker compose up --build`, o container da API
+# arranca e executa MigrateAsync() no Program.cs — só aplica o que estiver pendente
+# na tabela __EFMigrationsHistory (não reexecuta migrações antigas).
+#
+# Uso: a partir desta pasta (ZonaGest-Api):
+#   docker compose up --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: zonagest
+    ports:
+      - "5432:5432"
+    volumes:
+      - zonagest_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d zonagest"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      ConnectionStrings__DefaultConnection: >-
+        Host=postgres;Port=5432;Database=zonagest;Username=postgres;Password=postgres;SSL Mode=Disable
+      Jwt__Key: "local-dev-jwt-key-change-me-min-32-chars!!"
+      Jwt__Issuer: ZonaGest
+      Jwt__Audience: ZonaGestApp
+      Jwt__ExpiryMinutes: "10080"
+
+volumes:
+  zonagest_pgdata:
