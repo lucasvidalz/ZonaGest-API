@@ -19,7 +19,15 @@ RUN dotnet publish ZonaGest.Api/ZonaGest.Api.csproj -c Release -o /app/publish -
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
+# Npgsql tenta carregar Kerberos/GSSAPI; sem isso aparece libgssapi_krb5.so.2 no runtime.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/publish .
+
+USER $APP_UID
 
 ENV ASPNETCORE_ENVIRONMENT=Production
 # Railway injeta PORT no runtime; ${PORT} no ENV da imagem não expande no build — use 8080 (Railway mapeia).
