@@ -4,6 +4,9 @@ namespace ZonaGest.Application.Dtos;
 
 public record LoginRequestDto(string Email, string Password);
 
+/// <summary>Cadastro público pelo app: sempre cria perfil ADMIN.</summary>
+public record RegisterAdminRequestDto(string FullName, string Email, string Password, string Matricula);
+
 public record LoginResponseDto(string AccessToken, UserDto User);
 
 public record UserDto(

@@ -69,6 +69,40 @@ public class ZonaGestAppService(
         return new LoginResponseDto(token, MapUser(tracked));
     }
 
+    public async Task<LoginResponseDto?> RegisterAdminAsync(RegisterAdminRequestDto request, CancellationToken ct = default)
+    {
+        var email = request.Email.Trim();
+        var fullName = request.FullName.Trim();
+        var matricula = request.Matricula.Trim();
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new ArgumentException("Informe o nome completo.");
+        if (string.IsNullOrWhiteSpace(email))
+            throw new ArgumentException("Informe o e-mail.");
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
+            throw new ArgumentException("A senha deve ter pelo menos 6 caracteres.");
+        if (string.IsNullOrWhiteSpace(matricula))
+            throw new ArgumentException("Informe a matrícula.");
+
+        if (await db.Users.AnyAsync(u => u.Email.ToLower() == email.ToLower(), ct))
+            return null;
+
+        var user = new AppUser
+        {
+            Id = Guid.NewGuid(),
+            Email = email,
+            FullName = fullName,
+            Matricula = matricula,
+            Profile = UserProfileType.ADMIN,
+            Status = EntityStatusType.ATIVO,
+            PasswordHash = passwordHasher.HashPassword(new AppUser(), request.Password),
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+
+        var token = jwt.CreateToken(user.Id, user.Profile);
+        return new LoginResponseDto(token, MapUser(user));
+    }
+
     public async Task<IReadOnlyList<UserDto>> GetUsersAsync(CurrentUser current, CancellationToken ct = default)
     {
         if (!current.IsAdmin) return Array.Empty<UserDto>();
@@ -130,13 +164,14 @@ public class ZonaGestAppService(
         }
         else
         {
+            // Novo membro da equipe: sempre funcionário; administradores criam conta pelo cadastro do app.
             var usr = new AppUser
             {
                 Id = userId,
                 Email = dto.Email.Trim(),
                 FullName = dto.Name,
                 Matricula = dto.Matricula,
-                Profile = dto.Profile,
+                Profile = UserProfileType.FUNCIONARIO,
                 Status = EntityStatusType.ATIVO,
                 PasswordHash = passwordHasher.HashPassword(new AppUser(), defaultPwd),
             };

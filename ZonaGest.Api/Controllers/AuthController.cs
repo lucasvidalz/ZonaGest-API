@@ -20,6 +20,23 @@ public class AuthController(IZonaGestAppService app) : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>Cadastro de administrador pelo aplicativo. Funcionários são cadastrados depois, pela equipe (admin autenticado).</summary>
+    [AllowAnonymous]
+    [HttpPost("register-admin")]
+    public async Task<ActionResult<LoginResponseDto>> RegisterAdmin([FromBody] RegisterAdminRequestDto request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await app.RegisterAdminAsync(request, ct);
+            if (result == null) return Conflict(new { message = "E-mail já cadastrado." });
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     [Authorize]
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken ct)
