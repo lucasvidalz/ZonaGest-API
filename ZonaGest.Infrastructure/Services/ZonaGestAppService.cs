@@ -256,6 +256,8 @@ public class ZonaGestAppService(
         if (!Guid.TryParse(id, out var eid)) return;
         var used = await db.Tasks.AnyAsync(t => t.AmbienteId == eid, ct);
         if (used) throw new InvalidOperationException("Ambiente vinculado a tarefas.");
+        var hasOccurrences = await db.Occurrences.AnyAsync(o => o.AmbienteId == eid, ct);
+        if (hasOccurrences) throw new InvalidOperationException("Não é possível excluir: há ocorrências registradas neste ambiente.");
         var env = await db.WorkEnvironments.FindAsync([eid], ct);
         if (env == null) return;
         db.EmployeeEnvironments.RemoveRange(await db.EmployeeEnvironments.Where(x => x.EnvironmentId == eid).ToListAsync(ct));
