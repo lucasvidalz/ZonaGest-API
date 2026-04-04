@@ -41,7 +41,8 @@ public class AuthController(IZonaGestAppService app) : ControllerBase
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken ct)
     {
-        var current = User.ToCurrentUser();
+        if (!User.TryGetCurrentUser(out var current) || current == null)
+            return Unauthorized();
         var u = await app.GetUserByIdAsync(current, current.Id.ToString(), ct);
         if (u == null) return Unauthorized();
         return Ok(u);
