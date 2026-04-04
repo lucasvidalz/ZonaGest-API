@@ -45,7 +45,12 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key");
+var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException(
+    "Defina Jwt:Key (ex.: variável Jwt__Key no servidor ou appsettings.Development.json local).");
+var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? throw new InvalidOperationException(
+    "Defina Jwt:Issuer (ex.: Jwt__Issuer).");
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? throw new InvalidOperationException(
+    "Defina Jwt:Audience (ex.: Jwt__Audience).");
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.TokenValidationParameters = new TokenValidationParameters
@@ -54,8 +59,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         ValidateAudience = true,
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
-        ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidAudience = builder.Configuration["Jwt:Audience"],
+        ValidIssuer = jwtIssuer,
+        ValidAudience = jwtAudience,
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
         RoleClaimType = ClaimTypes.Role,
         NameClaimType = JwtRegisteredClaimNames.Sub,

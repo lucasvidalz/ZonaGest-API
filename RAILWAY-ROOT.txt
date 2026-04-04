@@ -15,5 +15,8 @@ O repositório GitHub precisa ser a pasta ZonaGest-Api inteira (vários .csproj)
 
 Variável opcional: RAILWAY_DOCKERFILE_PATH=Dockerfile
 
+Segredos (JWT, base de dados): só variáveis no painel do Railway — ver production.env.example.
+Nada disso fica em appsettings no Git.
+
 Depois do push, nos logs de build deve aparecer uso do Dockerfile. Se ainda der
 erro genérico, abra o deployment e copie o log completo (não só o toast).

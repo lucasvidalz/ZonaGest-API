@@ -1,0 +1,17 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
+    }
+  },
+  "ConnectionStrings": {
+    "DefaultConnection": "Host=localhost;Port=5432;Database=SEU_BANCO;Username=postgres;Password=SUA_SENHA_LOCAL"
+  },
+  "Jwt": {
+    "Key": "use_uma_chave_local_com_pelo_menos_32_caracteres!",
+    "Issuer": "ZonaGest",
+    "Audience": "ZonaGestApp",
+    "ExpiryMinutes": 10080
+  }
+}
