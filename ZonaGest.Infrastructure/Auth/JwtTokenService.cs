@@ -15,9 +15,11 @@ public class JwtTokenService(IOptions<JwtOptions> options) : IJwtTokenService
         var o = options.Value;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(o.Key));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var claims = new[]
+        // ClaimTypes.Role: necessário para [Authorize(Roles = "ADMIN")]. "role" mantém compat. com leitura manual no token.
+        var claims = new Claim[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
+            new Claim(ClaimTypes.Role, profile.ToString()),
             new Claim("role", profile.ToString()),
         };
         var token = new JwtSecurityToken(

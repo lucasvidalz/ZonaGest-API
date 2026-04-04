@@ -1,4 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -56,8 +57,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
         ValidIssuer = builder.Configuration["Jwt:Issuer"],
         ValidAudience = builder.Configuration["Jwt:Audience"],
         IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
-        RoleClaimType = "role",
+        RoleClaimType = ClaimTypes.Role,
         NameClaimType = JwtRegisteredClaimNames.Sub,
+    };
+    o.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = context =>
+        {
+            var principal = context.Principal;
+            if (principal?.Identity is not ClaimsIdentity id) return Task.CompletedTask;
+            if (principal.Claims.Any(c => c.Type == ClaimTypes.Role)) return Task.CompletedTask;
+            var legacy = principal.Claims.FirstOrDefault(c => c.Type == "role")?.Value;
+            if (!string.IsNullOrEmpty(legacy))
+                id.AddClaim(new Claim(ClaimTypes.Role, legacy));
+            return Task.CompletedTask;
+        },
     };
 });
 builder.Services.AddAuthorization();
