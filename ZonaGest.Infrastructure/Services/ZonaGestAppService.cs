@@ -20,7 +20,13 @@ public class ZonaGestAppService(
     private static DateTime FromMillis(long ms) => DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime;
 
     private static UserDto MapUser(AppUser u) =>
-        new(u.Id.ToString(), u.FullName, u.Email, u.Profile, u.Matricula, u.Status);
+        new(
+            u.Id.ToString(),
+            u.FullName ?? "",
+            u.Email ?? "",
+            u.Profile,
+            u.Matricula ?? "",
+            u.Status);
 
     private static EnvironmentDto MapEnv(WorkEnvironment e) =>
         new(e.Id.ToString(), e.Nome, e.Codigo, e.Unidade, e.Setor, e.Tipo, e.Descricao, e.Criticidade, e.Status);
@@ -73,8 +79,19 @@ public class ZonaGestAppService(
         var email = request.Email.Trim();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email.ToLower() == email.ToLower(), ct);
         if (user == null) return null;
-        var result = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
-        if (result == PasswordVerificationResult.Failed) return null;
+        if (string.IsNullOrEmpty(user.PasswordHash)) return null;
+
+        PasswordVerificationResult verifyResult;
+        try
+        {
+            verifyResult = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+
+        if (verifyResult == PasswordVerificationResult.Failed) return null;
         if (user.Status != EntityStatusType.ATIVO) return null;
 
         var token = jwt.CreateToken(user.Id, user.Profile);

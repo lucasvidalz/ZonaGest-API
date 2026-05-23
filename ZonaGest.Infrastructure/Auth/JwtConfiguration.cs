@@ -10,7 +10,7 @@ public static class JwtConfiguration
     public static (string Key, string Issuer, string Audience, int ExpiryMinutes) Resolve(
         IConfiguration configuration)
     {
-        var key = configuration["Jwt:Key"];
+        var key = configuration["Jwt:Key"]?.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(key))
         {
             throw new InvalidOperationException(
