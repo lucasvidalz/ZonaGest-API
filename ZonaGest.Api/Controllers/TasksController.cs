@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using ZonaGest.Api.Extensions;
 using ZonaGest.Application.Abstractions;
 using ZonaGest.Application.Dtos;
+using ZonaGest.Domain;
 
 namespace ZonaGest.Api.Controllers;
 
@@ -12,10 +13,21 @@ namespace ZonaGest.Api.Controllers;
 public class TasksController(IZonaGestAppService app) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> List(CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] TaskStatusType? status = null,
+        CancellationToken ct = default)
     {
         var current = User.ToCurrentUser();
-        return Ok(await app.GetTasksAsync(current, ct));
+        return Ok(await app.GetTasksAsync(current, page, pageSize, status, ct));
+    }
+
+    [HttpGet("{id}")]
+    public async Task<IActionResult> Get(string id, CancellationToken ct)
+    {
+        var task = await app.GetTaskByIdAsync(User.ToCurrentUser(), id, ct);
+        return task == null ? NotFound() : Ok(task);
     }
 
     [HttpPost]

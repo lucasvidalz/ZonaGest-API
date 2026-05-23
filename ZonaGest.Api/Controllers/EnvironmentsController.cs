@@ -12,10 +12,13 @@ namespace ZonaGest.Api.Controllers;
 public class EnvironmentsController(IZonaGestAppService app) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> List(CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
     {
         var current = User.ToCurrentUser();
-        return Ok(await app.GetEnvironmentsAsync(current, ct));
+        return Ok(await app.GetEnvironmentsAsync(current, page, pageSize, ct));
     }
 
     [HttpPost]

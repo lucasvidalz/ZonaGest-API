@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using ZonaGest.Application;
 using ZonaGest.Application.Abstractions;
 using ZonaGest.Application.Dtos;
 using ZonaGest.Domain;
@@ -116,14 +117,18 @@ public class ZonaGestAppService(
         return new LoginResponseDto(token, MapUser(user));
     }
 
-    public async Task<IReadOnlyList<UserDto>> GetUsersAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<UserDto>> GetUsersAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
-        if (!current.IsAdmin) return Array.Empty<UserDto>();
-        var list = await db.Users.AsNoTracking()
+        if (!current.IsAdmin)
+            return Pagination.Create(Array.Empty<UserDto>(), 0, 1, pageSize);
+        var q = db.Users.AsNoTracking()
             .Where(u => u.TenantAdminId == current.Id)
-            .OrderBy(u => u.FullName)
-            .ToListAsync(ct);
-        return list.Select(MapUser).ToList();
+            .OrderBy(u => u.FullName);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await q.CountAsync(ct);
+        var list = await q.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        return Pagination.Create(list.Select(MapUser).ToList(), total, p, ps);
     }
 
     public async Task<UserDto?> GetUserByIdAsync(CurrentUser current, string userId, CancellationToken ct = default)
@@ -141,22 +146,28 @@ public class ZonaGestAppService(
         return self == null ? null : MapUser(self);
     }
 
-    public async Task<IReadOnlyList<EmployeeDto>> GetEmployeesAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<EmployeeDto>> GetEmployeesAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
-        if (!current.IsAdmin) return Array.Empty<EmployeeDto>();
-        var list = await db.Employees
+        if (!current.IsAdmin)
+            return Pagination.Create(Array.Empty<EmployeeDto>(), 0, 1, pageSize);
+        var q = db.Employees
             .AsNoTracking()
             .Include(e => e.User)
             .Include(e => e.EnvironmentLinks)
             .Where(e => e.User.TenantAdminId == current.Id)
-            .ToListAsync(ct);
-        return list.Select(e => new EmployeeDto(
+            .OrderBy(e => e.User.FullName);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await q.CountAsync(ct);
+        var list = await q.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        var items = list.Select(e => new EmployeeDto(
             e.Id.ToString(),
             e.UserId.ToString(),
             e.Cargo,
             e.Turno,
             e.Telefone,
             e.EnvironmentLinks.Select(l => l.EnvironmentId.ToString()).ToList())).ToList();
+        return Pagination.Create(items, total, p, ps);
     }
 
     public async Task UpsertEmployeeAsync(CurrentUser current, EmployeeUpsertRequestDto dto, CancellationToken ct = default)
@@ -239,28 +250,30 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<EnvironmentDto>> GetEnvironmentsAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<EnvironmentDto>> GetEnvironmentsAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
+        IQueryable<WorkEnvironment> q;
         if (current.IsAdmin)
         {
-            var list = await db.WorkEnvironments.AsNoTracking()
-                .Where(e => e.TenantAdminId == current.Id)
-                .OrderBy(e => e.Nome)
-                .ToListAsync(ct);
-            return list.Select(MapEnv).ToList();
+            q = db.WorkEnvironments.AsNoTracking().Where(e => e.TenantAdminId == current.Id);
+        }
+        else
+        {
+            var tenant = await RequireTenantAdminIdAsync(current, ct);
+            var allowedEnvIds = db.EmployeeEnvironments
+                .Where(link => db.Employees.Any(em => em.Id == link.EmployeeId && em.UserId == current.Id))
+                .Select(link => link.EnvironmentId)
+                .Distinct();
+            q = db.WorkEnvironments.AsNoTracking()
+                .Where(e => e.TenantAdminId == tenant && allowedEnvIds.Contains(e.Id));
         }
 
-        var tenant = await RequireTenantAdminIdAsync(current, ct);
-        var allowedEnvIds = await db.EmployeeEnvironments
-            .Where(link => db.Employees.Any(em => em.Id == link.EmployeeId && em.UserId == current.Id))
-            .Select(link => link.EnvironmentId)
-            .Distinct()
-            .ToListAsync(ct);
-        var listEmp = await db.WorkEnvironments.AsNoTracking()
-            .Where(e => e.TenantAdminId == tenant && allowedEnvIds.Contains(e.Id))
-            .OrderBy(e => e.Nome)
-            .ToListAsync(ct);
-        return listEmp.Select(MapEnv).ToList();
+        var ordered = q.OrderBy(e => e.Nome);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await ordered.CountAsync(ct);
+        var list = await ordered.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        return Pagination.Create(list.Select(MapEnv).ToList(), total, p, ps);
     }
 
     public async Task UpsertEnvironmentAsync(CurrentUser current, EnvironmentDto dto, CancellationToken ct = default)
@@ -315,15 +328,18 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<TaskTemplateDto>> GetTaskTemplatesAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<TaskTemplateDto>> GetTaskTemplatesAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
         var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
-        var list = await db.TaskTemplates.AsNoTracking()
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var q = db.TaskTemplates.AsNoTracking()
             .Include(t => t.ChecklistItens)
             .Where(t => t.TenantAdminId == tenant)
-            .OrderBy(t => t.Nome)
-            .ToListAsync(ct);
-        return list.Select(MapTpl).ToList();
+            .OrderBy(t => t.Nome);
+        var total = await q.CountAsync(ct);
+        var list = await q.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        return Pagination.Create(list.Select(MapTpl).ToList(), total, p, ps);
     }
 
     public async Task UpsertTaskTemplateAsync(CurrentUser current, TaskTemplateDto dto, CancellationToken ct = default)
@@ -409,14 +425,35 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<TaskItemDto>> GetTasksAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<TaskItemDto>> GetTasksAsync(
+        CurrentUser current,
+        int page,
+        int pageSize,
+        TaskStatusType? status = null,
+        CancellationToken ct = default)
     {
         var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
         IQueryable<WorkTask> q = db.Tasks.AsNoTracking().Where(t => t.TenantAdminId == tenant);
         if (!current.IsAdmin)
             q = q.Where(t => t.ResponsavelUserId == current.Id);
-        var list = await q.OrderByDescending(t => t.DataCriacaoUtc).ToListAsync(ct);
-        return list.Select(MapTask).ToList();
+        if (status.HasValue)
+            q = q.Where(t => t.Status == status.Value);
+        var ordered = q.OrderByDescending(t => t.DataCriacaoUtc);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await ordered.CountAsync(ct);
+        var list = await ordered.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        return Pagination.Create(list.Select(MapTask).ToList(), total, p, ps);
+    }
+
+    public async Task<TaskItemDto?> GetTaskByIdAsync(CurrentUser current, string taskId, CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(taskId, out var tid)) return null;
+        var tenant = current.IsAdmin ? current.Id : await RequireTenantAdminIdAsync(current, ct);
+        IQueryable<WorkTask> q = db.Tasks.AsNoTracking().Where(t => t.Id == tid && t.TenantAdminId == tenant);
+        if (!current.IsAdmin)
+            q = q.Where(t => t.ResponsavelUserId == current.Id);
+        var task = await q.FirstOrDefaultAsync(ct);
+        return task == null ? null : MapTask(task);
     }
 
     public async Task CreateTaskAsync(CurrentUser current, TaskCreateRequestDto dto, CancellationToken ct = default)
@@ -497,7 +534,11 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<TaskHistoryEntryDto>> GetTaskHistoryAsync(CurrentUser current, string? userIdFilter,
+    public async Task<PagedResultDto<TaskHistoryEntryDto>> GetTaskHistoryAsync(
+        CurrentUser current,
+        int page,
+        int pageSize,
+        string? userIdFilter = null,
         CancellationToken ct = default)
     {
         IQueryable<TaskExecutionHistoryEntry> q = db.TaskExecutionHistory.AsNoTracking();
@@ -516,13 +557,17 @@ public class ZonaGestAppService(
             q = q.Where(h => h.UserId == current.Id && tenantTaskIds.Contains(h.TaskId));
         }
 
-        var list = await q.OrderByDescending(h => h.DataHoraUtc).ToListAsync(ct);
-        return list.Select(h => new TaskHistoryEntryDto(
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var ordered = q.OrderByDescending(h => h.DataHoraUtc);
+        var total = await ordered.CountAsync(ct);
+        var list = await ordered.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        var items = list.Select(h => new TaskHistoryEntryDto(
             h.Id.ToString(),
             h.TaskId.ToString(),
             h.UserId.ToString(),
             h.Descricao,
             ToMillis(h.DataHoraUtc))).ToList();
+        return Pagination.Create(items, total, p, ps);
     }
 
     public async Task AppendTaskHistoryAsync(CurrentUser current, string taskId, TaskHistoryCreateDto dto,
@@ -549,13 +594,16 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<NotificationDto>> GetNotificationsAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<NotificationDto>> GetNotificationsAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
-        var list = await db.Notifications.AsNoTracking()
+        var q = db.Notifications.AsNoTracking()
             .Where(n => n.UsuarioId == current.Id)
-            .OrderByDescending(n => n.DataHoraUtc)
-            .ToListAsync(ct);
-        return list.Select(n => new NotificationDto(
+            .OrderByDescending(n => n.DataHoraUtc);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await q.CountAsync(ct);
+        var list = await q.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        var items = list.Select(n => new NotificationDto(
             n.Id.ToString(),
             n.UsuarioId.ToString(),
             n.Titulo,
@@ -563,6 +611,7 @@ public class ZonaGestAppService(
             n.Tipo,
             n.Lida,
             ToMillis(n.DataHoraUtc))).ToList();
+        return Pagination.Create(items, total, p, ps);
     }
 
     public async Task MarkNotificationReadAsync(CurrentUser current, string id, CancellationToken ct = default)
@@ -574,14 +623,18 @@ public class ZonaGestAppService(
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task<IReadOnlyList<OccurrenceDto>> GetOccurrencesAsync(CurrentUser current, CancellationToken ct = default)
+    public async Task<PagedResultDto<OccurrenceDto>> GetOccurrencesAsync(
+        CurrentUser current, int page, int pageSize, CancellationToken ct = default)
     {
-        if (!current.IsAdmin) return Array.Empty<OccurrenceDto>();
-        var list = await db.Occurrences.AsNoTracking()
+        if (!current.IsAdmin)
+            return Pagination.Create(Array.Empty<OccurrenceDto>(), 0, 1, pageSize);
+        var q = db.Occurrences.AsNoTracking()
             .Where(o => o.TenantAdminId == current.Id)
-            .OrderByDescending(o => o.DataHoraUtc)
-            .ToListAsync(ct);
-        return list.Select(o => new OccurrenceDto(
+            .OrderByDescending(o => o.DataHoraUtc);
+        var (p, ps) = Pagination.Normalize(page, pageSize);
+        var total = await q.CountAsync(ct);
+        var list = await q.Skip((p - 1) * ps).Take(ps).ToListAsync(ct);
+        var items = list.Select(o => new OccurrenceDto(
             o.Id.ToString(),
             o.TarefaId?.ToString(),
             o.UsuarioId.ToString(),
@@ -590,6 +643,7 @@ public class ZonaGestAppService(
             o.Descricao,
             ToMillis(o.DataHoraUtc),
             o.Status)).ToList();
+        return Pagination.Create(items, total, p, ps);
     }
 
     public async Task AddOccurrenceAsync(CurrentUser current, OccurrenceCreateDto dto, CancellationToken ct = default)

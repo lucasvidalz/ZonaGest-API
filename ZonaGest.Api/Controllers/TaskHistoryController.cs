@@ -12,10 +12,14 @@ namespace ZonaGest.Api.Controllers;
 public class TaskHistoryController(IZonaGestAppService app) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> List([FromQuery] string? userId, CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? userId = null,
+        CancellationToken ct = default)
     {
         var current = User.ToCurrentUser();
-        return Ok(await app.GetTaskHistoryAsync(current, userId, ct));
+        return Ok(await app.GetTaskHistoryAsync(current, page, pageSize, userId, ct));
     }
 
     [HttpPost("{taskId}")]

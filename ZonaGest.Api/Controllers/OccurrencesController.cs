@@ -13,10 +13,13 @@ public class OccurrencesController(IZonaGestAppService app) : ControllerBase
 {
     [HttpGet]
     [Authorize(Roles = "ADMIN")]
-    public async Task<IActionResult> List(CancellationToken ct)
+    public async Task<IActionResult> List(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
     {
         var current = User.ToCurrentUser();
-        return Ok(await app.GetOccurrencesAsync(current, ct));
+        return Ok(await app.GetOccurrencesAsync(current, page, pageSize, ct));
     }
 
     [HttpPost]
