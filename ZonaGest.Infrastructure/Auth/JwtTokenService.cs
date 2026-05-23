@@ -1,32 +1,31 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using ZonaGest.Application.Abstractions;
 using ZonaGest.Domain;
 
 namespace ZonaGest.Infrastructure.Auth;
 
-public class JwtTokenService(IOptions<JwtOptions> options) : IJwtTokenService
+public class JwtTokenService(IConfiguration configuration) : IJwtTokenService
 {
     public string CreateToken(Guid userId, UserProfileType profile)
     {
-        var o = options.Value;
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(o.Key));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        // ClaimTypes.Role: necessário para [Authorize(Roles = "ADMIN")]. "role" mantém compat. com leitura manual no token.
+        var (key, issuer, audience, expiryMinutes) = JwtConfiguration.Resolve(configuration);
+        var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
+        var creds = new SigningCredentials(signingKey, SecurityAlgorithms.HmacSha256);
         var claims = new Claim[]
         {
-            new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()),
-            new Claim(ClaimTypes.Role, profile.ToString()),
-            new Claim("role", profile.ToString()),
+            new(JwtRegisteredClaimNames.Sub, userId.ToString()),
+            new(ClaimTypes.Role, profile.ToString()),
+            new("role", profile.ToString()),
         };
         var token = new JwtSecurityToken(
-            issuer: o.Issuer,
-            audience: o.Audience,
+            issuer: issuer,
+            audience: audience,
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(o.ExpiryMinutes),
+            expires: DateTime.UtcNow.AddMinutes(expiryMinutes),
             signingCredentials: creds);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }

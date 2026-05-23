@@ -15,9 +15,16 @@ public class AuthController(IZonaGestAppService app) : ControllerBase
     [HttpPost("login")]
     public async Task<ActionResult<LoginResponseDto>> Login([FromBody] LoginRequestDto request, CancellationToken ct)
     {
-        var result = await app.LoginAsync(request, ct);
-        if (result == null) return Unauthorized(new { message = "Credenciais inválidas." });
-        return Ok(result);
+        try
+        {
+            var result = await app.LoginAsync(request, ct);
+            if (result == null) return Unauthorized(new { message = "Credenciais inválidas." });
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("Jwt", StringComparison.OrdinalIgnoreCase))
+        {
+            return StatusCode(503, new { message = ex.Message });
+        }
     }
 
     /// <summary>Cadastro de administrador pelo aplicativo. Funcionários são cadastrados depois, pela equipe (admin autenticado).</summary>

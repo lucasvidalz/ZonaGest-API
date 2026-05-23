@@ -77,9 +77,8 @@ public class ZonaGestAppService(
         if (result == PasswordVerificationResult.Failed) return null;
         if (user.Status != EntityStatusType.ATIVO) return null;
 
-        var tracked = await db.Users.FirstAsync(u => u.Id == user.Id, ct);
-        var token = jwt.CreateToken(tracked.Id, tracked.Profile);
-        return new LoginResponseDto(token, MapUser(tracked));
+        var token = jwt.CreateToken(user.Id, user.Profile);
+        return new LoginResponseDto(token, MapUser(user));
     }
 
     public async Task<LoginResponseDto?> RegisterAdminAsync(RegisterAdminRequestDto request, CancellationToken ct = default)

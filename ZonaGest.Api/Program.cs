@@ -45,12 +45,8 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-var jwtKey = builder.Configuration["Jwt:Key"] ?? throw new InvalidOperationException(
-    "Defina Jwt:Key (ex.: variável Jwt__Key no servidor ou appsettings.Development.json local).");
-var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? throw new InvalidOperationException(
-    "Defina Jwt:Issuer (ex.: Jwt__Issuer).");
-var jwtAudience = builder.Configuration["Jwt:Audience"] ?? throw new InvalidOperationException(
-    "Defina Jwt:Audience (ex.: Jwt__Audience).");
+var (jwtKey, jwtIssuer, jwtAudience, _) = ZonaGest.Infrastructure.Auth.JwtConfiguration.Resolve(
+    builder.Configuration);
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.TokenValidationParameters = new TokenValidationParameters
