@@ -96,6 +96,8 @@ using (var scope = app.Services.CreateScope())
     await db.Database.MigrateAsync();
     var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<AppUser>>();
     await DataSeeder.SeedAsync(db, hasher);
+    if (app.Environment.IsDevelopment())
+        await DevBulkDataSeeder.SeedAsync(db, hasher);
 }
 
 if (app.Environment.IsDevelopment())
