@@ -1,13 +1,15 @@
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using ZonaGest.Infrastructure.Persistence;
 
 #nullable disable
 
 namespace ZonaGest.Infrastructure.Migrations;
 
-/// <inheritdoc />
+[DbContext(typeof(ZonaGestDbContext))]
+[Migration("20260523190000_AddMustChangePassword")]
 public partial class AddMustChangePassword : Migration
 {
-    /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.AddColumn<bool>(
@@ -18,7 +20,6 @@ public partial class AddMustChangePassword : Migration
             defaultValue: false);
     }
 
-    /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropColumn(

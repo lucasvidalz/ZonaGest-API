@@ -90,6 +90,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ZonaGestDbContext>();
     await db.Database.MigrateAsync();
+    await DatabaseSchemaGuard.EnsureMustChangePasswordColumnAsync(db);
     var hasher = scope.ServiceProvider.GetRequiredService<PasswordHasher<AppUser>>();
     await DataSeeder.SeedAsync(db, hasher);
     if (app.Environment.IsDevelopment())
