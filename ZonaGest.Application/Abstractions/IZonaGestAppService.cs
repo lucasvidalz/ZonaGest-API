@@ -10,6 +10,8 @@ public interface IZonaGestAppService
     /// <summary>Cria administrador (e-mail único). Retorna null se o e-mail já existir.</summary>
     Task<LoginResponseDto?> RegisterAdminAsync(RegisterAdminRequestDto request, CancellationToken ct = default);
 
+    Task ChangePasswordAsync(CurrentUser current, ChangePasswordRequestDto request, CancellationToken ct = default);
+
     Task<PagedResultDto<UserDto>> GetUsersAsync(CurrentUser current, int page, int pageSize, CancellationToken ct = default);
     Task<UserDto?> GetUserByIdAsync(CurrentUser current, string userId, CancellationToken ct = default);
 

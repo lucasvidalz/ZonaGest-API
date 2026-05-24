@@ -84,6 +84,22 @@ public class AuthController(IZonaGestAppService app, IConfiguration configuratio
     }
 
     [Authorize]
+    [HttpPost("change-password")]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequestDto request, CancellationToken ct)
+    {
+        try
+        {
+            await app.ChangePasswordAsync(User.ToCurrentUser(), request, ct);
+            var u = await app.GetUserByIdAsync(User.ToCurrentUser(), User.ToCurrentUser().Id.ToString(), ct);
+            return Ok(new { message = "Senha atualizada.", user = u });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [Authorize]
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken ct)
     {

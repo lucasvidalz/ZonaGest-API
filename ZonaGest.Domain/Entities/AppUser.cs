@@ -11,6 +11,8 @@ public class AppUser
     public string Matricula { get; set; } = "";
     public UserProfileType Profile { get; set; }
     public EntityStatusType Status { get; set; }
+    /// <summary>Funcionário criado pelo admin deve trocar a senha inicial no primeiro acesso.</summary>
+    public bool MustChangePassword { get; set; }
 
     public Employee? Employee { get; set; }
 }

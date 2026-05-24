@@ -26,7 +26,8 @@ public class ZonaGestAppService(
             u.Email ?? "",
             u.Profile,
             u.Matricula ?? "",
-            u.Status);
+            u.Status,
+            u.MustChangePassword);
 
     private static EnvironmentDto MapEnv(WorkEnvironment e) =>
         new(e.Id.ToString(), e.Nome, e.Codigo, e.Unidade, e.Setor, e.Tipo, e.Descricao, e.Criticidade, e.Status);
@@ -98,6 +99,26 @@ public class ZonaGestAppService(
         return new LoginResponseDto(token, MapUser(user));
     }
 
+    public async Task ChangePasswordAsync(CurrentUser current, ChangePasswordRequestDto request, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 6)
+            throw new ArgumentException("A nova senha deve ter pelo menos 6 caracteres.");
+
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == current.Id, ct)
+            ?? throw new UnauthorizedAccessException();
+
+        if (string.IsNullOrEmpty(user.PasswordHash))
+            throw new InvalidOperationException("Utilizador sem senha definida.");
+
+        var verify = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.CurrentPassword);
+        if (verify == PasswordVerificationResult.Failed)
+            throw new ArgumentException("Senha atual incorreta.");
+
+        user.PasswordHash = passwordHasher.HashPassword(user, request.NewPassword);
+        user.MustChangePassword = false;
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task<LoginResponseDto?> RegisterAdminAsync(RegisterAdminRequestDto request, CancellationToken ct = default)
     {
         var email = request.Email.Trim();
@@ -124,6 +145,7 @@ public class ZonaGestAppService(
             Profile = UserProfileType.ADMIN,
             Status = EntityStatusType.ATIVO,
             PasswordHash = passwordHasher.HashPassword(new AppUser(), request.Password),
+            MustChangePassword = false,
         };
         user.TenantAdminId = user.Id;
         db.Users.Add(user);
@@ -190,12 +212,16 @@ public class ZonaGestAppService(
     {
         if (!current.IsAdmin) throw new UnauthorizedAccessException();
 
-        var defaultPwd = string.IsNullOrWhiteSpace(dto.InitialPassword) ? "ZonaGest#123" : dto.InitialPassword!;
         Guid userId = dto.UserId != null && Guid.TryParse(dto.UserId, out var u0) ? u0 : Guid.NewGuid();
         Guid employeeId = dto.EmployeeId != null && Guid.TryParse(dto.EmployeeId, out var e0) ? e0 : Guid.NewGuid();
 
         var existingEmp = await db.Employees.Include(e => e.User).Include(e => e.EnvironmentLinks)
             .FirstOrDefaultAsync(e => e.Id == employeeId && e.User.TenantAdminId == current.Id, ct);
+
+        if (existingEmp == null && (string.IsNullOrWhiteSpace(dto.InitialPassword) || dto.InitialPassword!.Length < 6))
+            throw new ArgumentException("Informe uma senha inicial com pelo menos 6 caracteres.");
+
+        var defaultPwd = dto.InitialPassword!;
         if (existingEmp != null)
         {
             var usr = existingEmp.User;
@@ -228,6 +254,7 @@ public class ZonaGestAppService(
                 Profile = UserProfileType.FUNCIONARIO,
                 Status = EntityStatusType.ATIVO,
                 PasswordHash = passwordHasher.HashPassword(new AppUser(), defaultPwd),
+                MustChangePassword = true,
             };
             var emp = new Employee
             {

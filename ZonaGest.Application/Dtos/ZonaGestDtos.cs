@@ -15,7 +15,10 @@ public record UserDto(
     string Email,
     UserProfileType Profile,
     string Matricula,
-    EntityStatusType Status);
+    EntityStatusType Status,
+    bool MustChangePassword = false);
+
+public record ChangePasswordRequestDto(string CurrentPassword, string NewPassword);
 
 public record EmployeeDto(
     string Id,
